@@ -4,102 +4,52 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a hardware design + firmware variant project for a custom [Meshtastic](https://meshtastic.org/) mesh networking node built around an ESP32-S3-DevKitC-1 and an Ebyte E22-400M22S (SX1268) LoRa radio module. It is **not** a standalone firmware — it extends the official Meshtastic firmware by contributing a variant definition.
+Hardware design and build notes for a custom [Meshtastic](https://meshtastic.org/) node: an nRF52840 Pro Micro, an Ebyte E22-400M22S (SX1268) LoRa module, a u-blox NEO-8M GPS and an SSD1306 display, powered by one 18650 with a TP4056 charger.
 
-## Build Setup
+There is no firmware in this repo. The node runs Meshtastic's stock `nrf52_promicro_diy_tcxo` build, so the wiring has to follow that variant's pin map.
 
-All commands are wrapped in the `Makefile`. It clones the Meshtastic firmware into
-`build/firmware` (gitignored) and copies `variant.h` / `platformio-env.ini` into it before
-every build:
+The node has not been built yet. Don't describe anything in the docs as tested or measured until it has been.
 
-```bash
-make build      # or: pio run -d build/firmware -e esp32s3-e22-433
-make upload     # or: pio run -d build/firmware -e esp32s3-e22-433 -t upload
-make monitor    # or: pio run -d build/firmware -e esp32s3-e22-433 -t monitor
-make ports      # or: pio device list — find the correct USB port
-```
-
-Equivalent manual steps, if you'd rather manage the firmware checkout yourself:
+## Commands
 
 ```bash
-git clone https://github.com/meshtastic/firmware.git
-cd firmware
-git submodule update --init --recursive
-
-mkdir -p variants/esp32s3-e22-433
-cp /path/to/this/repo/firmware/variant.h variants/esp32s3-e22-433/
-cat /path/to/this/repo/firmware/platformio-env.ini >> platformio.ini
+make setup       # uv sync, installs WireViz into .venv
+make harness     # regenerate docs/harness.{svg,png} from hardware/harness.yml (needs Graphviz)
+make configure   # set region and modem preset over USB; override with REGION=UA_433
+make monitor     # serial log over USB
 ```
 
-Post-flash Meshtastic configuration:
-
-```bash
-make configure   # or: meshtastic --set lora.region EU_433 && meshtastic --set lora.modem_preset LONG_FAST
-```
-
-## Hardware Documentation Tools
-
-Python tooling (WireViz, kiutils) is managed with [uv](https://github.com/astral-sh/uv) via
-`pyproject.toml`. Install dependencies into a local `.venv` with:
-
-```bash
-make setup   # or: uv sync
-```
-
-Regenerate the signal harness diagram from `hardware/harness.yml`:
-
-```bash
-make harness   # or: uv run wireviz hardware/harness.yml
-```
-
-Regenerate the KiCad schematic from `hardware/kicad/gen_kicad.py`:
-
-```bash
-make kicad   # or: cd hardware/kicad && uv run python3 gen_kicad.py
-```
-
-Validate the firmware compiles cleanly after changes:
-
-```bash
-make validate   # or: grep -rn "TCXO_OPTIONAL\|GPS_EN_ACTIVE\|PIN_GPS_EN\|SX126X_RXEN" build/firmware/src/
-```
+`configure` and `monitor` need the Meshtastic CLI, which `make setup` does not install.
 
 ## Architecture
 
-There is no runtime logic here. The repo has three parts:
+- `hardware/harness.yml`: the only source for wiring, including power. Edit it and run `make harness`; never edit the files in `docs/harness.*` by hand.
+- `docs/`: build notes, BOM and troubleshooting. They explain the wiring but should not repeat the full pin map.
 
-**`firmware/`** — Two files that extend Meshtastic firmware:
-- `variant.h`: All GPIO pin assignments and hardware parameters as C preprocessor defines. This is the only file the Meshtastic build system reads.
-- `platformio-env.ini`: A single PlatformIO environment snippet to append to the firmware's `platformio.ini`.
+After changing any MCU pin in `harness.yml`, compare it with `variants/nrf52840/diy/nrf52_promicro_diy_tcxo/variant.h` in meshtastic/firmware (the branch without `EASYPROMICRO`). The schematic PDF next to that file shows the same pins.
 
-**`hardware/`** — Hardware design sources:
-- `harness.yml`: WireViz YAML describing all wiring between modules (16 signal nets). The SVG/PNG renders live in `docs/`.
-- `netlist.txt`: Authoritative electrical connectivity reference (118 pins across all components).
-- `kicad/gen_kicad.py`: Python script that programmatically constructs a KiCad `.kicad_sch` schematic using the `kiutils` library. The generated schematic is committed alongside the script.
-
-**`docs/`** — Build, BOM, and troubleshooting documentation in Markdown.
+WireViz 0.4.1 draws `loops` by row instead of by pin number. The E22 lists all 22 pads in order so that the two match. Look at the rendered TXEN–DIO2 bridge after touching that connector.
 
 ## Critical Design Decisions
 
-**SX1268, not SX1262.** The E22-400M22S uses the SX1268 (410–493 MHz variant). Using `USE_SX1262` in the firmware kills the radio silently.
+**TXEN must be bridged to DIO2 on the E22.** They are separate pads (7 and 8) with no internal connection. The firmware drives the transmit side of the RF switch through DIO2. RXEN (pad 6) goes to P0.17. Sources: Ebyte's E22-400M22S manual v1.20 and the comments in Meshtastic's variant.h.
 
-**TXEN is bonded internally.** The E22 module bonds TXEN to DIO2 internally. Only RXEN (GPIO17) needs MCU control; the TXEN pad on the module must be left unconnected.
+**The E22 is powered from 3V3, never B+.** Its absolute maximum is 3.7 V; a full cell is 4.2 V.
 
-**ADC channel is an enum, not a macro.** `ADC_CHANNEL` in `variant.h` must be `ADC_CHANNEL_0` (the ESP-IDF enum value), not a raw integer or IDF macro — the Meshtastic codebase expects the enum form.
+**The TP4056 is the charger.** The Pro Micro's own charger is nominally 100 mA, about a day and a half for this cell. The node is charged indoors, so there is no solar input or cold-charge protection.
 
-**`TCXO_OPTIONAL` is required.** Without this define, a TCXO init failure on first boot halts radio initialization entirely rather than falling back gracefully.
+**TP4056 B− and OUT− are different nets.** B− goes only to the cell; OUT− is system ground. Joining them bypasses the over-discharge cutoff, which the Pro Micro doesn't have.
 
-**Power architecture.** The node uses a TPS63020 buck-boost converter fed from 2× 18650 cells in parallel. The DevKitC's onboard 3.3V regulator is bypassed by feeding the 3.3V pin directly. A plain buck converter would drop out around 3.6–3.7V, wasting most of the battery capacity.
+**The switch sits after the TP4056,** so the cell charges with the node off.
 
-**GPS power switch.** GPIO6 drives an AO3401A P-FET high-side switch (`GPS_EN_ACTIVE 0` = low is powered). This cuts the ~35mA idle GPS draw when not needed.
+**No GPS power switch.** P0.24 (GPS enable) stays unconnected. The firmware puts u-blox receivers to sleep over serial.
 
-**Bulk decoupling for E22 PA.** The E22 needs 470µF + 10µF + 100nF within ~10mm of its VCC pin to handle PA current spikes during transmission. Insufficient capacitance causes brownout resets on TX.
+**SX1268, not SX1262.** The 400 MHz module uses the SX1268. The stock build probes for the SX1262 first, so a "No SX1262 radio" warning before "SX1268 init success" is normal.
 
 ## Staged Bring-Up Order
 
-When building or debugging hardware, follow this sequence to isolate failures:
-
-1. Bare board + USB — verify boot log, no brownout resets
-2. Add OLED — check for splash screen; run I²C scan if blank (expected addr: 0x3C)
-3. Add GPS — watch for NMEA detection in serial log; first cold fix takes ~15 min outdoors
-4. Add LoRa — antenna **must** be attached before any TX; look for SX1268 init in logs
+1. Bare board + USB: flash and connect from the app, region unset
+2. Cell, TP4056 and switch: check polarity and the 3.3 V rail
+3. OLED: splash screen (expected I²C address 0x3C)
+4. GPS: first cold fix takes ~15 min outdoors
+5. LoRa: antenna **must** be attached before setting the region; look for `SX1268 init success`

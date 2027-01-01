@@ -1,93 +1,86 @@
 # 433 MHz Meshtastic node
 
-A Meshtastic node built around an ESP32-S3 dev board and an Ebyte E22-400M22S, running on a
-2P 18650 pack. Mostly assembled from parts I already had. I wrote this up so I can rebuild it
-in a year when I've forgotten how it goes together.
+A Meshtastic node built around an nRF52840 Pro Micro and an Ebyte E22-400M22S, running on a
+single 18650. I wrote this up so I can rebuild it in a year when I've forgotten how it goes
+together.
 
-Not a product, not a kit. A dev board, a LoRa module and a GPS on perfboard in a printed box.
+Not a product, not a kit. A microcontroller board, a LoRa module and a GPS on perfboard in a
+printed box.
 
 ## Hardware
 
 | | |
 |---|---|
-| MCU | ESP32-S3-DevKitC-1 |
-| Radio | Ebyte E22-400M22S — SX1268 + PA/LNA, 410–493 MHz |
+| MCU | nRF52840 Pro Micro (SuperMini / nice!nano compatible) |
+| Radio | Ebyte E22-400M22S — SX1268, 410–493 MHz |
 | GPS | GY-NEO8MV2 (u-blox NEO-8M) |
 | Display | SSD1306 128×64, I²C |
-| Power | 2× 18650 parallel, TP4056 charger, TPS63020 buck-boost to 3.3 V |
+| Power | 1× 18650, TP4056 charger at 1 A, 3.3 V from the Pro Micro's regulator |
+| Firmware | Stock Meshtastic, `nrf52_promicro_diy_tcxo` |
 | Region | EU_433 |
 
 ## Layout
 
 ```
-firmware/     variant.h and the platformio env to build it
-hardware/     wiring diagrams, netlist, KiCad schematic
-docs/         build notes, BOM, troubleshooting
+hardware/     harness.yml, the source for all wiring
+docs/         wiring diagram, build notes, BOM, troubleshooting
 ```
-
-## Building the firmware
-
-No stock Meshtastic target fits this hardware, so it needs compiling from source. The E22 has
-an external PA whose LNA side needs an RXEN pin driven by the MCU, and nothing prebuilt drives
-an arbitrary GPIO for that.
-
-```bash
-make upload    # clones meshtastic/firmware into build/firmware, installs variant.h + the
-               # platformio env, then flashes
-make monitor
-```
-
-Then set the region, or it won't transmit at all:
-
-```bash
-make configure   # meshtastic --set lora.region EU_433 / lora.modem_preset LONG_FAST
-```
-
-See `Makefile` for the full set of targets (`build`, `upload`, `monitor`, `ports`, `configure`,
-`validate`, plus `setup`/`harness`/`kicad` for the Python hardware tooling below).
 
 ## Wiring
 
 ![harness](docs/harness.png)
 
-Signal harness above, power section in [docs/power-schematic.svg](docs/power-schematic.svg).
-The harness diagram is generated from `hardware/harness.yml` with
-[WireViz](https://github.com/wireviz/WireViz) — edit the YAML, run `make harness` (uses
-[uv](https://github.com/astral-sh/uv) to manage the Python dependency, see `pyproject.toml`).
+Generated from `hardware/harness.yml` with [WireViz](https://github.com/wireviz/WireViz) — edit
+the YAML, run `make harness` (uses [uv](https://github.com/astral-sh/uv), and needs Graphviz).
 
-Pin labels are signal names, not module pin numbers. Ebyte's numbering varies between
-revisions, so check your own datasheet before soldering.
+The MCU pins are the ones the stock firmware expects, so they aren't free to move. Most boards
+print them without the dot: P1.13 is `113`, P0.02 is `002`.
 
-## Things that caught me out
+## Firmware
 
-**The E22-400M22S is an SX1268, not an SX1262.** The 900 MHz sibling is the SX1262. Wrong
-define, dead radio.
+Nothing to compile. Download `firmware-nrf52840-<version>.zip` from the
+[Meshtastic releases](https://github.com/meshtastic/firmware/releases) and take
+`firmware-nrf52_promicro_diy_tcxo-<version>.uf2` out of it. Flashing steps are in
+[docs/build.md](docs/build.md#flashing).
 
-**TXEN is already bonded to DIO2 inside the module.** So `SX126X_DIO2_AS_RF_SWITCH`,
-`SX126X_TXEN RADIOLIB_NC`, and leave the TXEN pad alone. Only RXEN needs a GPIO. Driving TXEN
-from a pin puts you in contention with DIO2.
+Then set the region, or it won't transmit at all. Use the phone app, or:
 
-**`ADC_CHANNEL` needs the enum, not the IDF macro.** `ADC1_GPIO1_CHANNEL` expands to a plain
-`int` in current esp-idf and `Power.cpp` wants an `adc_channel_t`. Use `ADC_CHANNEL_0`.
+```bash
+make configure                   # EU_433, LONG_FAST
+make configure REGION=UA_433
+```
 
-**A plain buck can't make 3.3 V from one Li-ion cell.** Obvious in hindsight — a step-down
-drops out around 3.7 V and you lose most of the discharge curve. Needs a buck-boost.
+`make configure` and `make monitor` need the
+[Meshtastic CLI](https://meshtastic.org/docs/software/python/cli/).
 
-**The DevKitC is too wide for breadboard-pattern prototyping board.** Its PCB body overhangs
-its own pin rows and covers the holes you'd connect to. One accessible row on one side, none on
-the other. Plain isolated-pad perfboard sidesteps it, since you wire underneath.
+## Things that are easy to get wrong
+
+**TXEN has to be bridged to DIO2.** They are separate pads on the E22 (7 and 8) and nothing
+joins them inside the module. The firmware switches the transmit path through DIO2, so without
+the bridge the radio starts, receives, and transmits next to nothing. RXEN goes to P0.17.
+
+**The E22 runs from 3V3, never from B+.** Its absolute maximum is 3.7 V and a charged cell is
+4.2 V.
+
+**The TP4056's B− and OUT− must stay separate.** B− goes to the cell only and OUT− is the node's
+ground. Joining them bypasses the over-discharge cutoff, and the Pro Micro doesn't have one.
+Plugging both USB ports into the same computer or charger joins them too.
+
+**The E22-400M22S is an SX1268, not an SX1262.** The stock firmware tries both, so this only
+matters when reading the log.
 
 ## Status
 
-Works. Runtime is 50–70 h on the 2P pack with the GPS running continuously, which is fine for
-what I want but nowhere near what a purpose-built board would do — the DevKitC's USB-UART
-bridge and RGB LED are powered permanently and there's no getting around that.
+Not built yet. The wiring has been checked against Meshtastic's schematic and pin definitions
+and against Ebyte's manual, but not on hardware.
+
+Expected runtime is around four days per charge, assuming a 30 mA average. That is an estimate
+to replace with a measurement.
 
 Ideas, in no particular order:
 
-- [ ] Move to a bare ESP32-S3-WROOM-1 for a real low-power version
 - [ ] Proper PCB instead of perfboard
-- [ ] SHT41 on the spare I²C bus for temperature telemetry
+- [ ] SHT41 on the I²C bus for temperature telemetry
 - [ ] Better antenna — the monopole has no counterpoise worth the name
 
 ## Licence

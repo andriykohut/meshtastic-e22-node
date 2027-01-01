@@ -2,70 +2,47 @@
 
 ## Won't flash
 
-`Failed to connect to ESP32-S3: No serial data received` means esptool never got a reply from
-the ROM bootloader.
+No USB drive after shorting `RST` to `GND` twice: do it faster, within about half a second, and
+try another cable. Charge-only USB-C cables are common.
 
-Force download mode: hold BOOT, press and release RST, release BOOT. The board then waits there
-indefinitely. On the native USB port this re-enumerates, so check `pio device list` again before
-running.
+If Meshtastic is already running, `meshtastic --enter-dfu` gets there without touching the board.
 
-If that doesn't do it, try the other USB port. On macOS a CP2102N shows up as
-`/dev/cu.usbserial-*`, but boards fitted with a CH343 show as `/dev/cu.usbmodem*` — same as the
-native USB peripheral — so the port name doesn't tell you which one you're on. Unplug,
-`ls /dev/cu.*`, plug one in, list again.
+Flashed but never starts: check `INFO_UF2.TXT` for the SoftDevice version. The stock build needs
+S140 6.1.x.
 
-Then pin the port and slow it down:
-
-```ini
-upload_port = /dev/cu.usbmodemXXXXXXX
-upload_speed = 115200
-```
-
-Disconnect everything else while flashing, including the external 3.3 V rail — two supplies
-fighting on the `3V3` pin produces exactly this. `-t erase` is optional; skip it on a fresh board.
-
-None of the pins in this variant are ESP32-S3 strapping pins, so a soldering mistake on the LoRa,
-GPS, I²C, button or ADC lines can't cause a flashing failure. Look at the cable, the port and
-download mode, not your joints.
-
-## Won't compile
-
-`invalid conversion from 'int' to 'adc_channel_t'` in `Power.cpp` — `ADC_CHANNEL` needs an
-`adc_channel_t` enum constant, not the IDF's `ADC1_GPIOn_CHANNEL` macro. On ESP32-S3, ADC1 maps
-GPIO1–GPIO10 to channels 0–9, so GPIO1 is `ADC_CHANNEL_0`.
-
-Variant macros drift between Meshtastic releases and one the firmware never reads produces no
-error at all — it just silently does nothing. Worth checking the less universal ones:
-
-```bash
-grep -rn "TCXO_OPTIONAL\|GPS_EN_ACTIVE\|PIN_GPS_EN\|SX126X_RXEN" src/ | head
-```
+Crashes or odd behaviour after switching firmware: flash
+`Meshtastic_nRF52_factory_erase_v3_S140_6.1.0.uf2` from the same release zip, then the firmware
+again. This wipes all settings.
 
 ## Radio
 
 | Symptom | Cause |
 |---|---|
-| Radio init failed | `USE_SX1262` instead of `USE_SX1268`; BUSY/NRST/DIO1 miswired; SPI run too long; TCXO define missing |
-| Inits, transmits, never receives | RXEN not wired, or on the wrong GPIO |
-| Reboots when transmitting | Not enough bulk capacitance at the E22, or the converter is undersized |
-| Frequency offset, patchy links | TCXO voltage — try 1.8, then 3.3, then remove the define |
-| BUSY stuck high, locks up after working | Known with this module under RadioLib. More bulk capacitance, shorter SPI, `TCXO_OPTIONAL`. See meshtastic/firmware#6692 |
+| No `SX1268 init success` in the log | BUSY, NRST, DIO1 or an SPI line miswired; SPI run too long; no 3.3 V at the E22 |
+| Receives, but nobody hears it | Pins 7 and 8 (TXEN and DIO2) not bridged; RP-SMA/SMA mismatch |
+| Transmits, but never receives | RXEN not wired to P0.17 |
+| Neither, and init succeeded | Region unset, or different from the other node's |
+| Reboots when transmitting | Capacitors missing or too far from the E22; cell nearly empty |
+| BUSY stuck high, locks up after working | Known with this module under RadioLib. Shorter SPI wires, more capacitance. See meshtastic/firmware#6692 |
 
 ## GPS
 
 No fix ever: TX/RX swapped, no view of the sky, or the breakout's AMS1117 regulator dropping the
 rail below 2.7 V. Check which LDO is fitted.
 
-GPS never powers down: `PIN_GPS_EN` or `GPS_EN_ACTIVE` not supported in your firmware version, so
-the P-FET gate is left to the pull-up. Grep for them.
+## Power
+
+Cell doesn't charge: try a USB-A to USB-C cable, then check the cell's polarity at B+ and B−.
+
+No power from a charged cell: plug in the TP4056's USB for a moment. Its protection can stay off
+after the cell is first connected or has run flat.
+
+Battery percentage wrong: see [battery sense](build.md#battery-sense). Stuck or nonsense values
+usually mean a bad joint on the divider.
+
+Long press shuts down but doesn't disconnect the cell. Press the button to wake it. The rocker
+switch is the real off.
 
 ## Other
 
-Blank screen — wrong I²C pins, missing pull-ups, or a display at 0x3D rather than 0x3C.
-
-Nonsense battery percentage — `ADC_MULTIPLIER` wrong, divider tapped before the switch, or the
-100 nF on the ADC node missing. With 5% resistors, measure the pair and set `ADC_MULTIPLIER` to
-the ratio you actually built.
-
-Long press doesn't power off — it can't. There's no PMU or latch circuit here, so "shutdown" is
-deep sleep and the dev board's USB-UART bridge keeps drawing. The rocker switch is the real off.
+Blank screen — SDA/SCL swapped, missing pull-ups, or a display that isn't an SSD1306.

@@ -2,95 +2,131 @@
 
 ## Power
 
-A single Li-ion cell swings 4.2 V down to 3.0 V, which straddles 3.3 V. That rules out a plain
-buck converter, which drops out around 3.6–3.7 V and throws away most of the capacity. The
-TPS63020 takes 1.8–5.5 V in and holds 3.3 V across the whole curve.
-
 ```
-2× 18650 (parallel) → TP4056 → rocker switch → TPS63020 @ 3.3 V → DevKitC 3V3 pin
+18650 → TP4056 → rocker switch → Pro Micro B+ → onboard regulator → 3V3 → E22, GPS, OLED
 ```
 
-Feeding the `3V3` pin bypasses the DevKitC's own regulator, which can't run from a cell anyway.
-The switch is there so the external rail isn't fighting that regulator when USB is plugged in —
-switch off before connecting USB. It sits after the charger, so the pack still charges with the
-node off.
+The TP4056 board charges the cell and cuts it off before it over-discharges. The Pro Micro's
+regulator makes 3.3 V for everything else.
 
-Set the converter to 3.30 V with a multimeter, output unloaded, before it touches anything else.
-These modules arrive at arbitrary trim and 5 V on that rail takes out the ESP32-S3, the E22 and
-the GPS in one go.
+| TP4056 | Connects to |
+|---|---|
+| B+ / B− | the cell, and nothing else |
+| OUT+ | the switch |
+| OUT− | Pro Micro GND |
 
-Plugging in USB while `SW1` is on puts the TPS63020's 3.3 V output directly against the
-DevKitC's onboard LDO. Switching off before connecting USB (above) is the actual safeguard;
-if you want protection against forgetting that, add a Schottky diode from the TPS63020 output
-to the `3V3` pin, or cut the DevKitC's onboard-regulator output trace.
+**Don't join B− to OUT−.** The cutoff works by disconnecting one from the other.
 
-GPIO5 (`GPS_TX_PIN`, the ESP32's UART TX into the GPS's RX) stays driven whenever the firmware
-is running, even with GPIO6 cutting GPS VCC. Idle-high TX into an unpowered NEO-8M backfeeds a
-few mA through the GPS's input ESD diodes. Only matters in duty-cycled/low-power builds — set
-GPIO5 to high-impedance input, or drive it low, whenever GPS power is switched off.
+Never connect 5 V to the Pro Micro's `B+`. It's a battery input.
+
+The 3.3 V regulator can't boost, so the rail sags with the cell once it drops below roughly
+3.5 V. The E22 works down to 1.8 V and the NEO-8M to 2.7 V.
+
+### Charging
+
+Charge through the TP4056's USB port, with the switch on or off. At the stock 1 A a 3400 mAh cell
+takes a bit over four hours.
+
+The board gives off over 1 W early in the charge. Mount it clear of the cell and the printed
+walls, with some airflow. Charge indoors: cells shouldn't be charged below 0 °C and most TP4056
+boards don't check.
+
+If a USB-C board doesn't charge from a USB-C charger, use a USB-A to USB-C cable. Some leave out
+the resistors that USB-C chargers look for.
+
+### Two USB ports
+
+The TP4056's port is for charging and goes on the outside of the box. The Pro Micro's is for
+flashing and logs, and can stay inside.
+
+Plug in one at a time. Connecting both to the same computer or charger joins B− to OUT− through
+the cable grounds.
+
+The Pro Micro has its own charger, nominally 100 mA. It tops up the cell when its USB is connected
+and the switch is on. That's harmless, and its charge-current jumper can stay open.
 
 ### Decoupling
 
-470 µF + 10 µF + 100 nF from VCC to GND, all within 10 mm of the E22's VCC pad. The electrolytic
-handles the PA current bursts, the 100 nF handles the fast edges, and the 10 µF covers the gap
-between them where the SX1268's internal switcher lives. A rail that sags under transmit is the
-usual reason a radio initialises fine and then has no range.
+100 µF and 100 nF from VCC to GND at the E22. Solder the 100 nF directly across the module's VCC
+and GND pads (9 and 10): long legs add inductance and defeat the point. The 100 µF should be
+within a centimetre or so.
 
-Solder the 100 nF directly across the module's VCC and GND pads. Long legs add inductance and
-defeat the point.
+### Battery sense
 
-### The 2P pack
+1 MΩ from `B+` to P0.31, 1.5 MΩ from P0.31 to GND. Don't add a capacitor on P0.31: Meshtastic's
+schematic has none, and a capacitor can shift the reading away from the firmware's scale factor.
 
-Charge both cells individually and get them within ~50 mV of each other before wiring them in
-parallel. Connecting a full cell to an empty one puts the difference across nothing but internal
-resistance and your wiring. After that they stay balanced on their own.
+If the reported voltage is off, compare it with a multimeter and correct it:
 
-Series would have meant replacing the TP4056 (single-cell only) and the TPS63020 (5.5 V absolute
-max input), and gained nothing, since EU_433 clamps output power far below what the module can do.
+```bash
+meshtastic --set power.adc_multiplier_override 1.73   # stock value, scale it to match
+```
+
+## Radio
+
+Bridge pins 7 (TXEN) and 8 (DIO2) on the E22 with solder or a scrap of wire. They're adjacent.
+Check with a multimeter that they're joined to each other and to nothing else.
+
+Pin numbers in the diagram are from Ebyte's manual v1.20. Compare them with the manual for your
+revision before soldering.
+
+## GPS
+
+P0.20 is the MCU's transmit pin and goes to the GPS's RX. P0.22 goes to its TX.
+
+P0.24 is the firmware's GPS enable output. Leave it unconnected: the firmware puts a u-blox
+receiver to sleep with a serial command, so no power switch is needed.
 
 ## Construction
 
-Isolated-pad perfboard, double-sided, plated through-holes. Not stripboard and not
-breadboard-pattern board — the DevKitC's PCB body overhangs its pin rows and covers the holes
-you'd otherwise connect through. On perfboard every connection is made on the solder side, so
-the overhang doesn't matter.
+Isolated-pad perfboard, double-sided, plated through-holes. Not stripboard.
 
-An 80 × 120 mm board is about 31 × 47 holes; the DevKitC eats under 20% of that.
+To get the header spacing right, mate the female headers onto the Pro Micro's pins first, then
+lower the whole thing onto the board and solder from underneath while still mated.
 
-For the power rails, lay bare tinned 22 AWG wire along a row of pads and solder it at every pad.
-Fifteen minutes and you have rails wherever you want them.
-
-To get the header spacing right, mate the female headers onto the DevKitC's pins first, then
-lower the whole thing onto the board and solder from underneath while still mated. Alignment
-comes out automatic and the headers stay perpendicular, which freehand soldering never does.
-
-E22 and its capacitors at one end, DevKitC socketed in the middle, converter and battery input
-at the other. Solder the E22's 1.27 mm pads first while the board is still bare and you can get
-an iron in from any angle.
+Solder the E22's 1.27 mm pads first, while the board is still bare and you can get an iron in
+from any angle. Keep its antenna end at the board edge, away from the cell.
 
 ## Antenna
 
-Never key the transmitter without a 50 Ω load on ANT. +22 dBm into an open circuit will kill the
-PA and it can happen on the first beacon after boot.
+Never key the transmitter without a 50 Ω load on ANT. It can damage the radio, and it can happen
+on the first beacon after boot.
 
 Watch connector gender. RP-SMA male threads happily into an SMA female bulkhead and makes no
 centre contact at all, which looks exactly like a working assembly. Look inside: SMA female has a
 socket, SMA male has a pin. If the bulkhead has a pin and the antenna has a socket, it's RP-SMA.
 
+## Flashing
+
+1. Plug in USB and short `RST` to `GND` twice, quickly. A USB drive appears.
+2. Open `INFO_UF2.TXT` on it. It should say `SoftDevice: S140 6.1.x`. The stock build is linked
+   for that version and won't start on 7.x.
+3. Copy `firmware-nrf52_promicro_diy_tcxo-<version>.uf2` onto the drive. The board reboots and
+   the drive disappears.
+4. Unplug it and plug it back in.
+
 ## Bring-up
 
-Stage it, or you'll be debugging four things at once.
+Stage it, or you'll be debugging four things at once. `make monitor` shows the log.
 
-1. Bare board — flash, check the boot log, check for brownout resets
-2. OLED only — Meshtastic splash should appear. I²C scan first if not.
-3. GPS — watch for NMEA detection. First cold fix outdoors can take 15 minutes.
-4. LoRa, **antenna attached** — look for SX1268 init in the log
+1. Bare board over USB — flash, then connect from the phone app. Leave the region unset, so it
+   can't transmit.
+2. Cell, TP4056 and switch — unplug USB and check polarity with a multimeter first. Check 3.3 V
+   on `3V3`. A new TP4056 board may give no output until its USB is plugged in once.
+3. OLED — Meshtastic splash should appear.
+4. GPS — watch for a fix. The first one outdoors can take 15 minutes.
+5. LoRa, **antenna attached** — look for `SX1268 init success` in the log, then set the region.
+
+Warnings like `No RF95 radio` and `No SX1262 radio` before that line are normal. The firmware
+tries each supported chip in turn.
 
 ## Region
 
-EU_433 caps transmit power well below the module's 22 dBm, because the European 433 MHz
-allocation is around 10 mW ERP. The firmware handles the clamping. The E22-400M22S only covers
-410–493 MHz so 868 isn't an option with this hardware.
+EU_433 and UA_433 both cap transmit power at 10 dBm with a 10% duty cycle, well below the
+module's 22 dBm. The firmware handles the clamping.
+
+They aren't interchangeable. LONG_FAST lands on 433.875 MHz in EU_433 and 434.375 MHz in UA_433,
+so nodes on different settings don't hear each other. Use whatever the local mesh uses.
 
 Worth knowing that 433 is heavily congested — RC gear, telemetry, and assorted noise. Expect a
 worse noise floor than the link budget suggests.

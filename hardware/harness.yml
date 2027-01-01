@@ -1,9 +1,9 @@
 metadata:
-  title: Meshtastic node - signal harness
-  description: ESP32-S3-DevKitC-1 + E22-400M22S (SX1268) + GY-NEO8MV2 + SSD1306
+  title: Meshtastic node - wiring
+  description: nRF52840 Pro Micro + E22-400M22S (SX1268) + GY-NEO8MV2 + SSD1306
   notes: >
-    Labels are signal names, not module pin numbers. TXEN, DIO2 and DIO3 on the E22
-    are unconnected by design.
+    MCU pins follow Meshtastic's stock nrf52_promicro_diy_tcxo variant and cannot be moved
+    without building custom firmware. E22 numbers are Ebyte's pin numbers from manual v1.20.
 
 options:
   fontname: DejaVu Sans
@@ -12,32 +12,41 @@ options:
 
 connectors:
   MCU:
-    type: ESP32-S3-DevKitC-1
-    subtype: signal pins used
-    pinlabels:
+    type: nRF52840 Pro Micro
+    subtype: pins used
+    pins:
+      - B+
+      - P0.31
+      - P1.00
       - 3V3
       - GND
-      - GPIO10
-      - GPIO12
-      - GPIO11
-      - GPIO13
-      - GPIO14
-      - GPIO15
-      - GPIO21
-      - GPIO17
-      - GPIO4
-      - GPIO5
-      - GPIO8
-      - GPIO9
-      - GPIO16
-      - GPIO6
-    notes: GPIO1 goes to the battery divider
+      - P0.17
+      - P0.10
+      - P0.29
+      - P0.09
+      - P0.02
+      - P1.15
+      - P1.11
+      - P1.13
+      - P0.22
+      - P0.20
+      - P1.04
+      - P0.11
+    notes: P0.24 (GPS enable) stays unconnected
 
   LORA:
     type: Ebyte E22-400M22S
-    subtype: SX1268 + PA/LNA
-    pinlabels: [VCC, GND, NSS, SCK, MOSI, MISO, BUSY, DIO1, NRST, RXEN]
-    notes: 470uF + 10uF + 100nF from VCC to GND, within 10 mm of the pad
+    subtype: SX1268
+    # Every pad in order: WireViz 0.4.1 draws loops by row, so row and pin number must match.
+    pinlabels:
+      [GND, GND, GND, GND, GND, RXEN, TXEN, DIO2, VCC, GND, GND,
+       GND, DIO1, BUSY, NRST, MISO, MOSI, SCK, NSS, GND, ANT, GND]
+    hide_disconnected_pins: true
+    loops:
+      - [7, 8]
+    notes: >
+      Bridge TXEN to DIO2 at the module. 100uF + 100nF from VCC to GND at the pads.
+      3.7 V absolute maximum, so VCC goes to 3V3 and never to B+.
 
   GPS:
     type: GY-NEO8MV2
@@ -55,82 +64,126 @@ connectors:
     subtype: momentary, normally open
     pinlabels: [A, B]
 
-  Q1:
-    type: AO3401A
-    subtype: P-channel MOSFET, SOT-23
-    pinlabels: [G, S, D]
-    notes: 100k from G to S; GPIO6 low = GPS powered
+  DIV:
+    type: Battery divider
+    subtype: 1M over 1.5M, 1%
+    pinlabels: [TOP, MID, BOTTOM]
+    notes: 1M from TOP to MID, 1.5M from MID to BOTTOM
+
+  SW1:
+    type: Rocker switch
+    subtype: ON-OFF
+    pinlabels: [IN, OUT]
+
+  CHG:
+    type: TP4056 board
+    subtype: 1 A, with protection
+    pins: [B+, B-, OUT+, OUT-]
+    notes: never join B- to OUT-, that bypasses the protection
+
+  BT1:
+    type: 18650 cell
+    pinlabels: [+, "-"]
 
 cables:
   W1:
     category: bundle
     gauge: 30 AWG
     length: 0.1
-    colors: [RD, BK, GN, YE, BU, VT, OG, WH, GY, PK]
-    wirelabels: [VCC, GND, NSS, SCK, MOSI, MISO, BUSY, DIO1, NRST, RXEN]
+    colors: [PK, RD, BK, WH, OG, GY, VT, BU, YE, GN]
+    wirelabels: [RXEN, VCC, GND, DIO1, BUSY, NRST, MISO, MOSI, SCK, NSS]
 
   W2:
     category: bundle
     gauge: 30 AWG
     length: 0.1
-    colors: [BK, GN, YE]
-    wirelabels: [GND, GPS_TX, GPS_RX]
+    colors: [RD, BK, GN, YE]
+    wirelabels: [VCC, GND, GPS_TX, GPS_RX]
 
   W3:
-    category: bundle
-    gauge: 30 AWG
-    length: 0.05
-    colors: [RD]
-    wirelabels: [GPS_3V3_switched]
-
-  W4:
-    category: bundle
-    gauge: 30 AWG
-    length: 0.05
-    colors: [RD, BN]
-    wirelabels: [3V3, GPS_EN]
-
-  W5:
     category: bundle
     gauge: 30 AWG
     length: 0.1
     colors: [RD, BK, BU, VT]
     wirelabels: [VCC, GND, SDA, SCL]
 
-  W6:
+  W4:
     category: bundle
     gauge: 30 AWG
     length: 0.15
     colors: [WH, BK]
-    wirelabels: [GPIO16, GND]
+    wirelabels: [BUTTON, GND]
+
+  W5:
+    category: bundle
+    gauge: 30 AWG
+    length: 0.05
+    colors: [RD, WH, BK]
+    wirelabels: [B+, VBAT_SENSE, GND]
+
+  W6:
+    category: bundle
+    gauge: 22 AWG
+    length: 0.1
+    colors: [RD, BK]
+    wirelabels: [CELL+, CELL-]
+
+  W7:
+    category: bundle
+    gauge: 22 AWG
+    length: 0.1
+    colors: [RD]
+    wirelabels: [VBAT]
+
+  W8:
+    category: bundle
+    gauge: 22 AWG
+    length: 0.1
+    colors: [RD, BK]
+    wirelabels: [VBAT_SW, GND]
 
 connections:
   -
-    - MCU: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    - W1: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    - LORA: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    - MCU: [P0.17, 3V3, GND, P0.10, P0.29, P0.09, P0.02, P1.15, P1.11, P1.13]
+    - W1: [1-10]
+    - LORA: [6, 9, 10, 13, 14, 15, 16, 17, 18, 19]
 
   -
-    - MCU: [2, 11, 12]
-    - W2: [1, 2, 3]
-    - GPS: [2, 3, 4]
+    - MCU: [3V3, GND, P0.22, P0.20]
+    - W2: [1-4]
+    - GPS: [VCC, GND, TX, RX]
 
   -
-    - Q1: [3]
-    - W3: [1]
-    - GPS: [1]
+    - MCU: [3V3, GND, P1.04, P0.11]
+    - W3: [1-4]
+    - OLED: [VCC, GND, SDA, SCL]
 
   -
-    - MCU: [1, 16]
+    - MCU: [P1.00, GND]
     - W4: [1, 2]
-    - Q1: [2, 1]
+    - BTN: [A, B]
 
   -
-    - MCU: [1, 2, 13, 14]
-    - W5: [1, 2, 3, 4]
-    - OLED: [1, 2, 3, 4]
+    - MCU: [B+, P0.31, GND]
+    - W5: [1-3]
+    - DIV: [TOP, MID, BOTTOM]
 
   -
-    - MCU: [15, 2]
+    - BT1: [+, "-"]
     - W6: [1, 2]
-    - BTN: [1, 2]
+    - CHG: [B+, B-]
+
+  -
+    - CHG: [OUT+]
+    - W7: [1]
+    - SW1: [IN]
+
+  -
+    - SW1: [OUT]
+    - W8: [1]
+    - MCU: [B+]
+
+  -
+    - CHG: [OUT-]
+    - W8: [2]
+    - MCU: [GND]
